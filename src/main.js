@@ -87,7 +87,7 @@ export class Strada {
     const report=loaderProgress(loader,document.getElementById('loadMessage'),!!window.__stradaFiles)
     report(0,'Opening the route')
     const game=this.game=new Renderer(canvas,v=>report(.54*v,v<.49?'Loading the landscape':'Preparing the road'))
-    await Promise.all([game.prepare(this.prefs.quality,()=>{game.force=true;this.invalidate()}),this.trial.prepare(this.prefs.best,staging)])
+    await Promise.all([game.prepare(this.qualityIndex(game),()=>{game.force=true;this.invalidate()}),this.trial.prepare(this.prefs.best,staging)])
     this.hud.chart.attach(game)
     this.workTimer=new WorkTimer(game.r.getContext())
     const sample=this.audio.surfaceMaps(game.rig.u,game.r,game.funivia?.run)
@@ -211,20 +211,26 @@ export class Strada {
     this.save()
     this.invalidate()
   }
+  qualityIndex(game=this.game){
+    const q=this.prefs.quality
+    // Auto on an integrated or software renderer starts on Low. Manual
+    // choices remain the player's own.
+    return game?.gpuLow&&q===0?1:q
+  }
   quality(){
-    const g=this.game,q=this.prefs.quality
+    const g=this.game,q=this.qualityIndex(g),low=!!g.gpuLow&&q<=1
     const rate=frameRates[this.prefs.frameLimit]||60
-    if(!this.plan||q!==this.plan.profile||rate!==this.plan.rate){
+    if(!this.plan||q!==this.plan.profile||low!==this.plan.low||rate!==this.plan.rate){
       g.images?.select(q)
-      this.plan=resolutionPlan(profiles[q],g.canvas.clientWidth,g.canvas.clientHeight,devicePixelRatio,rate)
-      Object.assign(this.plan,{profile:q,rate})
+      this.plan=resolutionPlan(profiles[q],g.canvas.clientWidth,g.canvas.clientHeight,devicePixelRatio,rate,low)
+      Object.assign(this.plan,{profile:q,low,rate})
       this.autoScale=this.plan.initial
       this.cooldown=0
     }
-    const {view,scale,mirrorScale,driving}=pixelBudget(q,this.autoScale,this.still,this.prefs.dynamic)
-    if(g.view!==view||g.scale!==scale||g.mirrorScale!==mirrorScale||g.adaptive!==driving){
+    const {view,scale,mirrorScale,driving}=pixelBudget(q,this.autoScale,this.still,this.prefs.dynamic,low)
+    if(g.view!==view||g.scale!==scale||g.mirrorScale!==mirrorScale||g.adaptive!==driving||g.finetune!==low){
       this.workTimer?.reset()
-      g.setFidelity(view,scale,mirrorScale,driving)
+      g.setFidelity(view,scale,mirrorScale,driving,low)
     }
   }
   applyPrefs(){

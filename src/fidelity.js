@@ -17,9 +17,9 @@ export const profiles=Object.freeze([
   preset('Ultra',  1.17, 6720000, .875,  512,1.28, 3840,  1.38,  1410,709,1235,126,37.5,336,  1.83)
 ])
 export const qualityNames=profiles.map(q=>q.label)
-export function pixelBudget(index,adaptive,parked,dynamic=index===0){
+export function pixelBudget(index,adaptive,parked,dynamic=index===0,low=false){
   const view=profiles[index]||profiles[0]
-  const ceiling=view.scale||1
+  const ceiling=low?Math.min(view.scale||1,.62):view.scale||1
   const driving=dynamic&&!parked
   const scale=driving?Math.min(ceiling,adaptive):ceiling
   let mirrorScale=view.mirror||(scale>.93?.463:.354)
@@ -27,6 +27,7 @@ export function pixelBudget(index,adaptive,parked,dynamic=index===0){
   // A wet road only samples the low frequencies of the reflection.
   // Scale this pass separately while protecting the finest preset at rest.
   if(driving&&scale<1)mirrorScale=Math.min(mirrorScale,.219+scale*.363)
+  if(low)mirrorScale=Math.min(mirrorScale,.25)
   return {view,scale,mirrorScale,driving}
 }
 
@@ -47,12 +48,16 @@ export function screenScale(width,height,dpr,scale,maxPixels){
 // World placement, coverage and lens are independent of off-screen buffers.
 // The light can cover 76 m with a 30 mm texel while the moving view is
 // sub-HD. Changes are amortized at the next complete shadow publication.
-export function effectPlan(view,scale,adaptive,exportPixels=0){
+export function effectPlan(view,scale,adaptive,exportPixels=0,low=false){
   const driven=adaptive&&!exportPixels
   const air=view.air||scale
-  const detail=driven?Math.min(air,.545+scale*.471):air
-  const atlas=driven&&scale<.88?Math.min(view.shadow,scale<.673?2560:3072):view.shadow
-  const paint=driven&&scale<.896?Math.min(view.probe,scale<.673?224:288):view.probe
+  const detail=driven?Math.min(air,low?.48+scale*.35:.545+scale*.471):air
+  let atlas=driven&&scale<.88?Math.min(view.shadow,scale<.673?2560:3072):view.shadow
+  let paint=driven&&scale<.896?Math.min(view.probe,scale<.673?224:288):view.probe
+  if(low){
+    atlas=Math.min(atlas||1024,1024)
+    paint=Math.min(paint||96,96)
+  }
   return {detail,atlas,paint}
 }
 
@@ -60,10 +65,14 @@ export function effectPlan(view,scale,adaptive,exportPixels=0){
 // invalidate that projection ahead of the normal multi-frame cadence.
 // Refresh one face of the body probe on a different frame. A shadow
 // refresh can borrow the spare slot, unless motion forces a refresh.
-export function reflectionSchedule(frame,skip,moving,busy,roadTravel,headingChange,paintTravel,roadAge,paintAge){
+export function reflectionSchedule(frame,skip,moving,busy,roadTravel,headingChange,paintTravel,roadAge,paintAge,low=false){
   if(!moving)return (Number(!skip||frame%2===0||roadTravel>1.636||headingChange>.072))|
     (Number(paintTravel>.38&&(!skip||frame%2===1||paintTravel>1.795))<<1)
-  const road=roadTravel>3.1||headingChange>.052||roadAge>=4||roadAge>=3&&!busy
-  const paint=paintTravel>3.77||paintTravel>.62&&(paintAge>=4||paintAge>=2&&!road&&!busy)
+  const road=low
+    ?roadTravel>4.8||headingChange>.075||roadAge>=6||roadAge>=4&&!busy
+    :roadTravel>3.1||headingChange>.052||roadAge>=4||roadAge>=3&&!busy
+  const paint=low
+    ?paintTravel>6.2||paintTravel>1&&(paintAge>=6||paintAge>=3&&!road&&!busy)
+    :paintTravel>3.77||paintTravel>.62&&(paintAge>=4||paintAge>=2&&!road&&!busy)
   return Number(road)|(Number(paint)<<1)
 }

@@ -5,14 +5,16 @@ import {resolutionDelta} from './pacing.js'
 
 const {min,max,sqrt,round}=Math
 const limit=(v,a,b)=>min(b,max(a,v))
-export function resolutionPlan(profile,width,height,dpr,rate=60){
+export function resolutionPlan(profile,width,height,dpr,rate=60,low=false){
   const area=min(max(4,width*height*dpr*dpr),profile.pixels)
-  const maxScale=profile.scale||1
+  const maxScale=low?min(profile.scale||1,.62):profile.scale||1
   // Keep the dynamic range on small windows and 2x displays. A 4K monitor
   // need not start a drive by shading four times the pixels of a HD screen.
-  const floor=min(maxScale,limit(sqrt(530000/area),.31,.69))
-  const initial=min(maxScale,limit(sqrt((60/(rate||60))*(profile.density>1.3?905000:1170000)/area),floor,1.02))
-  return {floor,initial,maxScale}
+  const floorPixels=low?340000:530000
+  const initialPixels=low?(profile.density>1.3?600000:760000):(profile.density>1.3?905000:1170000)
+  const floor=min(maxScale,limit(sqrt(floorPixels/area),low?.28:.31,.69))
+  const initial=min(maxScale,limit(sqrt((60/(rate||60))*initialPixels/area),floor,1.02))
+  return {floor,initial,maxScale,low:!!low}
 }
 
 export function nextScale(current,plan,window,target=60,gpuMs=0){
@@ -25,10 +27,11 @@ export function nextScale(current,plan,window,target=60,gpuMs=0){
   if(gpuMs>0){
     const ratio=gpuMs/budget
     const cadence=window.steady/(window.seconds*(target||60))
-    if(ratio>1.003||ratio>.889&&cadence<.952){
-      next=current*limit(sqrt(.80/ratio),.675,.92)
+    const low=!!plan.low
+    if(ratio>1.003||ratio>(low?.94:.889)&&cadence<.952){
+      next=current*limit(sqrt((low?.72:.80)/ratio),low?.62:.675,low?.90:.92)
     }else if(ratio<.689&&cadence>.972){
-      next=current*limit(sqrt(.755/ratio),1.065,1.25)
+      next=current*limit(sqrt((low?.72:.755)/ratio),low?.72:1.065,low?.92:1.25)
     }
   }else next+=resolutionDelta(window,target)
   // Very small oscillations are harder on the eyes than a steady image.

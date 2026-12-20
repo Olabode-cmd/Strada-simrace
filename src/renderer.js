@@ -16,6 +16,7 @@ import {ondaData} from './onda.js'
 import {Riva} from './riva.js'
 import {readRiva} from './riva-records.js'
 import {profiles,renderPixelCap,screenScale,effectPlan,reflectionSchedule} from './fidelity.js'
+import {detectGpu} from './device.js'
 import {reflectionBand} from './reflection-band.js'
 import {signage} from './signage.js'
 import {surfaceMaterials} from './surface.js'
@@ -83,6 +84,9 @@ export class Renderer {
     this.r=new T.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance',alpha:false,stencil:false})
     this.r.info.autoReset=false
     this.r.setClearColor(0x89949e)
+    this.gpu=detectGpu(this.r.getContext())
+    this.gpuLow=this.gpu.weak
+    this.finetune=false
     this.scene=new T.Scene()
     // Transform dynamic objects once, then reuse the results for every
     // shadow, paint, glass and asphalt pass in the same frame.
@@ -121,7 +125,8 @@ export class Renderer {
   }
   async prepare(index=0,redraw){
     this.handheld=handheld(globalThis.matchMedia?.('(pointer:coarse)').matches,this.canvas.clientWidth,this.canvas.clientHeight)
-    const images=this.images=new SurfaceImages(this.handheld,index,this.r.capabilities.maxTextureSize,redraw)
+    this.finetune=this.gpuLow&&index<=1
+    const images=this.images=new SurfaceImages(this.handheld,index,this.r.capabilities.maxTextureSize,redraw,undefined,this.gpuLow)
     this.landscape=new Landscape()
     this.landscape.warm(0)
     let count=0
@@ -181,7 +186,7 @@ export class Renderer {
     this.materials=surfaceMaterials(this.u)
     this.nature=new Nature(habitat,this.u,this.landscape,relief,strata,bankBeds)
     this.nature.view=this.view
-    this.nature.density=this.view.density
+    this.nature.density=this.view.density*(this.finetune?.88:1)
     this.u.sight.value=this.view.sight
     this.landscape.configure(this.view)
     this.riva=new Riva(habitat,this.u,coast)
@@ -263,19 +268,23 @@ export class Renderer {
     this.trails.reset()
     this.force=true
   }
-  setFidelity(view,scale,mirrorScale,adaptive=false){
+  setFidelity(view,scale,mirrorScale,adaptive=false,low=false){
+    const previous=this.finetune
+    this.finetune=!!low
+    if(previous!==this.finetune)this.force=true
+    if(this.finetune)mirrorScale=Math.min(mirrorScale,.25)
     if(view!==this.view){
       this.view=view
       this.nature.view=view
-      this.nature.density=view.density
+      this.nature.density=view.density*(this.finetune?.88:1)
       this.u.sight.value=view.sight
       this.landscape.configure(view)
       this.index=undefined
       this.force=true
-    }
+    }else if(this.nature)this.nature.density=view.density*(this.finetune?.88:1)
     if(!adaptive&&this.adaptive&&this.sunCache.resolution!==view.shadow)this.force=true
     this.adaptive=adaptive
-    const {paint:size,atlas}=effectPlan(view,scale,adaptive)
+    const {paint:size,atlas}=effectPlan(view,scale,adaptive,0,this.finetune)
     this.sunCache.resolution=atlas
     if(this.cubeTarget.width!==size){
       this.cubeTarget.setSize(size,size)
@@ -297,11 +306,11 @@ export class Renderer {
     const [outW,outH]=outputExtent(w,h,this.width,this.height,devicePixelRatio,reconstruct)
     if(this.canvas.width!==outW||this.canvas.height!==outH)this.r.setSize(outW,outH,false)
     this.mainTarget.setSize(w,h)
-    const {detail:density}=effectPlan(this.view,this.scale,this.adaptive,exportPixels)
+    const {detail:density}=effectPlan(this.view,this.scale,this.adaptive,exportPixels,this.finetune)
     this.optics.resize(w,h,density,outW,outH)
     // Resolve subpixel rails and wires while stopped. During a drive the
     // temporal resolve and the dynamic resolution budget share this work.
-    const ms=exportPixels?Math.max(.748,this.mirrorScale):this.mirrorScale
+    const ms=exportPixels?Math.max(.748,this.mirrorScale):this.finetune?Math.min(this.mirrorScale,.25):this.mirrorScale
     this.mirrorTex.setSize(Math.max(144,Math.round(ms*w)),Math.max(108,Math.round(ms*h)))
     // A resolution change needs a fresh road mirror. It leaves the actual
     // positions of the sun, probe and vehicle unchanged. Preserve those
@@ -501,12 +510,14 @@ export class Renderer {
     this.visible(plan.anchor,77,162)
     c.layers.set(0)
     this.r.render(this.scene,c)
-    c.layers.set(3)
-    this.nature.selectPass(3)
-    this.scene.overrideMaterial=this.nature.depth
-    this.r.autoClear=false
-    this.r.render(this.scene,c)
-    this.r.autoClear=true
+    if(!this.finetune){
+      c.layers.set(3)
+      this.nature.selectPass(3)
+      this.scene.overrideMaterial=this.nature.depth
+      this.r.autoClear=false
+      this.r.render(this.scene,c)
+      this.r.autoClear=true
+    }
     u.clock.value=now
     this.scene.overrideMaterial=old
     this.sky.visible=true
@@ -518,7 +529,7 @@ export class Renderer {
     const cube=this.cubeCam
     cube.position.copy(this.car.position);cube.position.y+=1.224
     this.nature.selectPass(2)
-    if(this.force||Math.abs(this.probeMark-d)>10){
+    if(this.force||Math.abs(this.probeMark-d)>(this.finetune?24:10)){
       cube.update(this.r,this.scene)
       this.nextFace=0
     }else{
@@ -621,7 +632,7 @@ export class Renderer {
     const moving=this.adaptive&&skip&&this.scale<.842&&this.interleave!==false
     const schedule=reflectionSchedule(this.frame,skip,moving,!!request,
       Math.abs(this.mirrorMark-d),Math.abs(s.yaw-this.mirrorYaw),Math.abs(this.probeMark-d),
-      this.frame-this.roadFrame,this.frame-this.paintFrame)
+      this.frame-this.roadFrame,this.frame-this.paintFrame,this.finetune)
     if(this.force||schedule&2){
       this.reflections(d)
       this.paintFrame=this.frame
