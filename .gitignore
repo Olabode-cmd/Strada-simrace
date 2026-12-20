@@ -12,8 +12,6 @@ references/
 sites/
 media/*
 !media/Strada.png
-.env
-.env.*
 .DS_Store
 Thumbs.db
 *.blend[0-9]*
@@ -23,3 +21,4 @@ Thumbs.db
 *.wav
 *.tar
 STRADA-Privat.html
+config.bat

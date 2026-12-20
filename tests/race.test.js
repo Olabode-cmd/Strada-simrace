@@ -36,7 +36,7 @@ test('race grid, staging, selections, start and separate drive and trial state',
   assert.equal(s.racing,false)
   assert.equal(s.competing,true)
   assert.equal(s.race.difficulty,1)
-  assert.deepEqual(difficultyNames,['Club','Pro'])
+  assert.deepEqual(difficultyNames,['Club','Pro','Master'])
   assert.deepEqual(s.race.order.map(row=>row.grid),[1,2,3,4,5,6])
   assert.equal(s.race.player,s.race.order[5])
   assert.equal(s.race.player.carId,1)
@@ -280,6 +280,32 @@ test('cars crossing on one tick use substep timing to determine the winner and l
     advance(s,.2,{throttle:1})
     assert.deepEqual(report(s),final)
   }
+})
+
+test('Master doubles the Pro difficulty settings and fields a faster grid',()=>{
+  const club=race(2,0,0).s,pro=race(2,1,0).s,master=race(2,2,0).s
+  assert.equal(club.race.difficulty,0)
+  assert.equal(pro.race.difficulty,1)
+  assert.equal(master.race.difficulty,2)
+  for(let i=0;i<5;i++){
+    const c=club.traffic[i],p=pro.traffic[i],m=master.traffic[i]
+    assert.ok(m.desired>p.desired&&p.desired>c.desired)
+    near(p.desired-c.desired,m.desired-p.desired)
+    assert.ok(m.reaction<p.reaction&&p.reaction<c.reaction)
+    near(c.reaction-p.reaction,p.reaction-m.reaction)
+    assert.ok(m.power>=p.power&&p.power>=c.power)
+  }
+  function finish(s){
+    s.sampleWater=(l,d)=>smooth(-.2,.3,noise(l*1.3,d*.37))
+    s.tick({throttle:.1})
+    const entrants=[...s.traffic]
+    for(let i=0;i<800/TICK&&entrants.some(t=>t.active);i++)s.tick()
+    return entrants
+  }
+  const proField=finish(pro),masterField=finish(master)
+  assert.ok(proField.every(t=>t.finished&&t.finishTime>0))
+  assert.ok(masterField.every(t=>t.finished&&t.finishTime>0&&t.repairs===0))
+  assert.ok(masterField.every((t,i)=>t.finishTime<proField[i].finishTime))
 })
 
 // Reference lap with ordinary steering, throttle and braking only. This
