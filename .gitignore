@@ -21,4 +21,7 @@ Thumbs.db
 *.wav
 *.tar
 STRADA-Privat.html
-config.bat
+
+.env
+.env.*
+!.env.example
